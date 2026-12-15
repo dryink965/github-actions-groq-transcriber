@@ -23,7 +23,7 @@
 
 `language` 默认是 `zh`，多语言内容可填写 `auto`。`prompt` 用于提供专有名词表，可按课程内容修改。
 
-运行完成后，在本次运行的 Artifacts 中下载 `transcripts-*`，其中包含：
+运行完成后，结果会自动提交到仓库的 `transcripts/run-<运行编号>/`，其中包含：
 
 - `subs/*.srt`：带时间轴的字幕
 - `subs/*.json`：Groq 返回的分段数据
@@ -34,7 +34,7 @@
 - Bilibili 使用公开 API 和 WBI 签名获取音频，避免直接访问网页触发数据中心 IP 的 412 风控。
 - Bilibili 音频自动转换为低码率、16 kHz、单声道 MP3。
 - 超过 Groq 25 MB 限制的音频会自动切块，转写后再合并时间轴。
-- 临时音频不进入提交历史，字幕只保存在 Actions artifact。
+- 临时音频不进入提交历史；字幕、JSON 和清单直接提交到仓库，不依赖 Actions Artifact 存储配额。
 - 密钥仅通过 GitHub Secrets 注入，脚本不会输出密钥内容。
 
 ## 注意事项
