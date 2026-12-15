@@ -1,46 +1,50 @@
-# GitHub Actions 通用媒体转写工具
+# GitHub Actions Groq ASR 中转站
 
-这是一个可重复使用的 GitHub Actions 工具：每次运行时输入一个或多个 BVID、Bilibili 视频地址或 `yt-dlp` 支持的其他视频地址，工作流会在 GitHub 的美国托管运行器上准备音频、调用 Groq Whisper，并输出带时间轴的字幕文件。
+这是 `bilibili-render-pdf` 技能的 ASR 中转组件：本地完成 Bilibili 下载与音频准备，公共 GitHub Actions 工作流在美国托管运行器上调用 Groq Whisper，私有仓库只用于临时音频和转写结果的存放与交接。
 
-## 安装
+## 仓库分工
 
-1. 新建或选择一个私有 GitHub 仓库。
-2. 将本目录中的 `.github/` 和 `README.md` 放到仓库根目录并提交。
-3. 在 **Settings → Secrets and variables → Actions** 中添加：
-   - `GROQ_API_KEY`：必填，Groq API Key。
-   - `BILIBILI_SESSDATA`：可选，Bilibili 登录 Cookie 中的 `SESSDATA` 值，用于提高受限视频成功率。
-4. 打开 **Actions → Transcribe media with Groq Whisper → Run workflow**。
+- 公共执行仓库：`dryink965/github-actions-groq-transcriber`
+  - 只包含工作流和脚本，不保存字幕或 API Key。
+  - 使用公开仓库的 GitHub-hosted Actions 分钟数，不计入私有仓库的 2,000 分钟额度。
+- 私有中转仓库：`dryink965/groq-asr-results`
+  - 只存放 `uploads/<job-id>/` 临时音频和 `transcripts/run-<run_number>-<run_id>/` 转写结果。
+  - 不放置、不运行任何 Actions 工作流。
 
-## 使用
+## 公共仓库配置
 
-`media_inputs` 支持：
+在公共仓库的 **Settings → Secrets and variables → Actions** 中配置：
 
-- BV 号：`BV19t4y127ai`
-- Bilibili 完整地址：`https://www.bilibili.com/video/BV19t4y127ai/`
-- `b23.tv` 短链接
-- 多个输入，用英文逗号、分号或换行分隔
-- 其他公开视频地址（通过 `yt-dlp` 下载音频）
+- `GROQ_API_KEY`：调用 Groq ASR。
+- `RESULT_PUSH_TOKEN`：用于检出私有中转仓库并写回转写结果；需要私有仓库写权限。
 
-`language` 默认是 `zh`，多语言内容可填写 `auto`。`prompt` 用于提供专有名词表，可按课程内容修改。
+## 工作流输入
 
-运行完成后，结果会自动提交到仓库的 `transcripts/run-<运行编号>/`，其中包含：
+- `media_inputs`：手动调试时可直接填写 BVID、Bilibili URL 或 `yt-dlp` 支持的媒体地址。正式技能流程优先在本地下载音频，避免数据中心 IP 访问 Bilibili 时的 412 风控。
+- `audio_paths`：技能自动调用时填写，每行一个私有仓库 `uploads/` 下的文件路径。工作流优先处理这些本地准备后上传的音频。
+- `model`：默认 `whisper-large-v3-turbo`。
+- `language`：默认 `zh`；多语言内容可填 `auto`。
+- `prompt`：课程名、专有名词和术语表。
 
-- `subs/*.srt`：带时间轴的字幕
-- `subs/*.json`：Groq 返回的分段数据
-- `audio/manifest.json`：输入、标题和音频文件名对应关系
+## 处理结果
+
+结果写入私有仓库的 `transcripts/run-<run_number>-<run_id>/`：
+
+- `*.srt`：带时间轴的字幕。
+- `*.json`：Groq 分段结果。
+- `relay-manifest.json`：输入音频与输出文件的对应关系。
+
+技能的 `github_groq_relay.py` 会自动上传音频、触发公共工作流、等待完成、下载结果并清理 `uploads/<job-id>/` 下的临时音频。它不会在公共仓库提交字幕。
 
 ## 内置处理
 
-- Bilibili 使用公开 API 和 WBI 签名获取音频，避免直接访问网页触发数据中心 IP 的 412 风控。
-- Bilibili 音频自动转换为低码率、16 kHz、单声道 MP3。
-- 超过 Groq 25 MB 限制的音频会自动切块，转写后再合并时间轴。
-- 临时音频不进入提交历史；字幕、JSON 和清单直接提交到仓库，不依赖 Actions Artifact 存储配额。
-- 密钥仅通过 GitHub Secrets 注入，脚本不会输出密钥内容。
+- 音频统一转为 16 kHz 单声道 MP3；超过 Groq 25 MB 限制时自动切块并合并时间轴。
+- 不依赖 Actions Artifact 配额；结果由私有仓库保存和交接。
+- 密钥仅通过 GitHub Secrets 注入，脚本不会打印密钥内容。
+- 公共仓库只承担 Groq ASR 中转，不作为通用代理或任意网页抓取服务。
 
 ## 注意事项
 
-- GitHub 托管运行器通常位于美国，但 GitHub 不承诺固定美国出口 IP；如需严格固定地区，请使用美国的 self-hosted runner。
-- Bilibili 可能针对部分视频要求登录或更高风控验证；此时配置 `BILIBILI_SESSDATA`，或改用美国 self-hosted runner。
-- `SESSDATA` 属于敏感凭据，不要写入源码或提交到仓库。
-- GitHub Actions 应作为正常的自动化构建环境使用，不应作为通用代理服务。
-- 首次放入仓库后，建议先输入一个短视频验证配额与权限。
+- GitHub-hosted runner 通常位于美国，但出口 IP 不保证固定。
+- Bilibili 下载与音频准备应在本地完成，再通过技能上传音频。
+- 若凭据曾在聊天中暴露，完成配置后应立即轮换。
