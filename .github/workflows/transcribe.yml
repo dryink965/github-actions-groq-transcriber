@@ -27,7 +27,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   transcribe:
@@ -74,12 +74,21 @@ jobs:
           fi
           python .github/scripts/groq_transcribe.py "${files[@]}"
 
-      - name: Upload transcripts
-        uses: actions/upload-artifact@v4
-        with:
-          name: transcripts-${{ github.run_number }}
-          path: |
-            subs/
-            audio/manifest.json
-          if-no-files-found: error
-          retention-days: 30
+      - name: Commit transcripts to repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          destination="transcripts/run-${GITHUB_RUN_NUMBER}"
+          mkdir -p "$destination"
+          cp subs/*.srt subs/*.json "$destination/"
+          cp audio/manifest.json "$destination/manifest.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase
+          git add "$destination"
+          if git diff --cached --quiet; then
+            echo "No transcript changes to commit."
+          else
+            git commit -m "Add transcripts for run ${GITHUB_RUN_NUMBER}"
+            git push
+          fi
