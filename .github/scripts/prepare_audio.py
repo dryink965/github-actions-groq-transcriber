@@ -355,7 +355,35 @@ def bilibili_audio(
     }
 
 
-def generic_audio(value: str, out_dir: Path) -> dict:
+def write_bilibili_cookie_file(out_dir: Path, sessdata: str) -> Path:
+    status, finger, _ = get_json(
+        "https://api.bilibili.com/x/frontend/finger/spi",
+        {"User-Agent": UA, "Referer": "https://www.bilibili.com/"},
+    )
+    b3 = ""
+    if status == 200:
+        b3 = ((finger.get("data") or {}).get("b_3") or "")
+    if not b3:
+        b3 = f"{uuid.uuid4()}infoc"
+    lines = [
+        "# Netscape HTTP Cookie File",
+        f".bilibili.com\tTRUE\t/\tTRUE\t0\tbuvid3\t{b3}",
+    ]
+    if sessdata:
+        lines.append(
+            f".bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\t{sessdata}"
+        )
+    cookie_path = out_dir / ".bilibili-cookies.txt"
+    cookie_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return cookie_path
+
+
+def generic_audio(
+    value: str,
+    out_dir: Path,
+    cookies: Path | None = None,
+    referer: str | None = None,
+) -> dict:
     before = {path.resolve() for path in out_dir.glob("*")}
     command = [
         sys.executable,
@@ -363,6 +391,12 @@ def generic_audio(value: str, out_dir: Path) -> dict:
         "yt_dlp",
         "--no-playlist",
         "--no-warnings",
+    ]
+    if cookies:
+        command += ["--cookies", str(cookies)]
+    if referer:
+        command += ["--add-headers", f"Referer: {referer}"]
+    command += [
         "--extract-audio",
         "--audio-format",
         "mp3",
@@ -423,7 +457,24 @@ def main() -> int:
         print(f"[{index}/{len(inputs)}] {value}")
         try:
             if is_bilibili_input(value):
-                item = bilibili_audio(value, out_dir, sessdata)
+                try:
+                    item = bilibili_audio(value, out_dir, sessdata)
+                except Exception as api_exc:
+                    print(f"  Bilibili API failed: {api_exc}")
+                    print("  Trying yt-dlp fallback...")
+                    cookie_path = write_bilibili_cookie_file(
+                        out_dir,
+                        sessdata,
+                    )
+                    try:
+                        item = generic_audio(
+                            value,
+                            out_dir,
+                            cookies=cookie_path,
+                            referer="https://www.bilibili.com/",
+                        )
+                    finally:
+                        cookie_path.unlink(missing_ok=True)
             else:
                 item = generic_audio(value, out_dir)
             manifest.append(item)
