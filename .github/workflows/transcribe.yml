@@ -1,0 +1,83 @@
+name: Transcribe media with Groq Whisper
+
+on:
+  workflow_dispatch:
+    inputs:
+      media_inputs:
+        description: "BVIDs or video URLs; separate multiple items with commas or new lines"
+        required: true
+        type: string
+      model:
+        description: Groq Whisper model
+        required: true
+        default: whisper-large-v3-turbo
+        type: choice
+        options:
+          - whisper-large-v3-turbo
+          - whisper-large-v3
+      language:
+        description: Audio language code, or auto for automatic detection
+        required: true
+        default: zh
+        type: string
+      prompt:
+        description: Optional transcription vocabulary hint
+        required: false
+        default: "这是一门数学课程。共轭函数、勒让德变换、全微分、偏导数、次梯度、Fenchel 共轭、支撑超平面、下半连续、凸集、仿射函数。"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GROQ_MODEL: ${{ inputs.model }}
+      GROQ_LANGUAGE: ${{ inputs.language }}
+      GROQ_PROMPT: ${{ inputs.prompt }}
+      GROQ_OUT_DIR: subs
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests yt-dlp
+
+      - name: Prepare audio
+        env:
+          MEDIA_INPUTS: ${{ inputs.media_inputs }}
+          BILI_SESSDATA: ${{ secrets.BILIBILI_SESSDATA }}
+        run: python .github/scripts/prepare_audio.py
+
+      - name: Transcribe with Groq
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(audio/*.mp3)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No prepared MP3 files found." >&2
+            exit 1
+          fi
+          python .github/scripts/groq_transcribe.py "${files[@]}"
+
+      - name: Upload transcripts
+        uses: actions/upload-artifact@v4
+        with:
+          name: transcripts-${{ github.run_number }}
+          path: |
+            subs/
+            audio/manifest.json
+          if-no-files-found: error
+          retention-days: 30
