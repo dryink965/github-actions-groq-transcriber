@@ -5,7 +5,13 @@ on:
     inputs:
       media_inputs:
         description: "BVIDs or video URLs; separate multiple items with commas or new lines"
-        required: true
+        required: false
+        default: ""
+        type: string
+      audio_paths:
+        description: "Optional audio paths under uploads/ in dryink965/groq-asr-results; one per line"
+        required: false
+        default: ""
         type: string
       model:
         description: Groq Whisper model
@@ -27,7 +33,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   transcribe:
@@ -56,11 +62,27 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install requests yt-dlp
 
+      - name: Check out private transit repository
+        uses: actions/checkout@v4
+        with:
+          repository: dryink965/groq-asr-results
+          token: ${{ secrets.RESULT_PUSH_TOKEN }}
+          path: result-repo
+          fetch-depth: 0
+
       - name: Prepare audio
         env:
           MEDIA_INPUTS: ${{ inputs.media_inputs }}
+          AUDIO_PATHS: ${{ inputs.audio_paths }}
           BILI_SESSDATA: ${{ secrets.BILIBILI_SESSDATA }}
-        run: python .github/scripts/prepare_audio.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$AUDIO_PATHS" ]; then
+            python .github/scripts/stage_repo_audio.py
+          else
+            python .github/scripts/prepare_audio.py
+          fi
 
       - name: Transcribe with Groq
         shell: bash
@@ -74,21 +96,27 @@ jobs:
           fi
           python .github/scripts/groq_transcribe.py "${files[@]}"
 
-      - name: Commit transcripts to repository
+      - name: Publish transcripts to private repository
         shell: bash
         run: |
           set -euo pipefail
-          destination="transcripts/run-${GITHUB_RUN_NUMBER}"
+          destination="result-repo/transcripts/run-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ID}"
           mkdir -p "$destination"
           cp subs/*.srt subs/*.json "$destination/"
           cp audio/manifest.json "$destination/manifest.json"
+          cd result-repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase
-          git add "$destination"
+          git add transcripts
           if git diff --cached --quiet; then
             echo "No transcript changes to commit."
           else
-            git commit -m "Add transcripts for run ${GITHUB_RUN_NUMBER}"
-            git push
+            git commit -m "Add transcripts for relay run ${GITHUB_RUN_NUMBER}"
+            for attempt in 1 2 3 4; do
+              git pull --rebase
+              if git push; then
+                break
+              fi
+              sleep 5
+            done
           fi
